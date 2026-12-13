@@ -1,7 +1,10 @@
-// state.js — one battle of THORNWARD: units, turn, phase, log, and the
-// seeded dice. Everything the renderers and the AI read lives here.
+// state.js — one battle of THORNWARD: units, turn, phase, log, morale,
+// the two Dawn Braziers, and the seeded dice. Everything the renderers
+// and the AI read lives here.
 
-import { CLASSES, DIFFICULTIES, OBJECTIVE, REINFORCEMENTS, ROSTER } from './config.js';
+import {
+  BRAZIERS, CLASSES, DIFFICULTIES, MORALE, OBJECTIVE, REINFORCEMENTS, ROSTER,
+} from './config.js';
 
 // Small deterministic PRNG so a seed always fights the same battle.
 export function makeRng(seed) {
@@ -30,9 +33,64 @@ export function makeUnit(spec, difficulty) {
     hit: base.hit, crit: base.crit, ranged: base.ranged,
     weapon: base.weapon, ability: base.ability, abilityNote: base.abilityNote,
     blurb: base.blurb,
+    morale: spec.boss ? MORALE.startBoss : foe ? MORALE.startFoe : MORALE.startHero,
+    enraged: false,
     acted: false, moved: false, movedTiles: 0, cooldown: 0, braced: 0,
     flash: 0, dead: false, deathT: 0, lungeX: 0, lungeY: 0,
   };
+}
+
+// The word the HUD and log use for a unit's nerve right now.
+export function moraleStatus(unit) {
+  if (unit.side === 'enemy' && unit.morale <= MORALE.routAt) return 'Routed';
+  if (unit.morale <= MORALE.shakenAt) return 'Shaken';
+  if (unit.morale >= MORALE.inspiredAt) return 'Inspired';
+  return 'Steady';
+}
+
+// Shift one unit's morale, announcing the moment nerve breaks or catches
+// fire. Returns the new status so callers can react (floaters, banners).
+export function shiftMorale(state, unit, delta, why) {
+  if (unit.dead || delta === 0) return moraleStatus(unit);
+  const before = moraleStatus(unit);
+  unit.morale = Math.max(0, Math.min(100, unit.morale + delta));
+  const after = moraleStatus(unit);
+  if (after !== before) {
+    if (after === 'Routed') {
+      say(state, unit.name + ' breaks and routs' + (why ? ' — ' + why : '') + '!');
+      state.floaters.push({
+        x: unit.x, y: unit.y, text: 'ROUTED!', color: '#ff9a86', big: true, t: 0, life: 1.5,
+      });
+    } else if (after === 'Shaken') {
+      say(state, unit.name + ' is Shaken' + (why ? ' (' + why + ')' : '') + ' — -1 ATK, -10 hit.');
+      state.floaters.push({
+        x: unit.x, y: unit.y, text: 'SHAKEN', color: '#c9b8e8', big: false, t: 0, life: 1.2,
+      });
+    } else if (after === 'Inspired') {
+      say(state, unit.name + ' is Inspired' + (why ? ' (' + why + ')' : '') + ' — +1 ATK, +5 hit!');
+      state.floaters.push({
+        x: unit.x, y: unit.y, text: 'INSPIRED!', color: '#ffe9a8', big: false, t: 0, life: 1.2,
+      });
+    }
+  }
+  return after;
+}
+
+// Average nerve of a side, for the header readout.
+export function sideMorale(state, side) {
+  const units = living(state, side);
+  if (!units.length) return 0;
+  return Math.round(units.reduce((sum, u) => sum + u.morale, 0) / units.length);
+}
+
+// A visual effect burst (nova ring, mend sparkles, shield dome, volley
+// rain, brazier flare). Rendered by render-units; aged by main's loop.
+export function addEffect(state, kind, x, y, opts) {
+  const o = opts || {};
+  state.effects.push({
+    kind, x, y, t: o.t || 0, life: o.life || 0.9,
+    color: o.color || '#ffb347', radius: o.radius || 1,
+  });
 }
 
 export function createBattle(seed, difficulty) {
@@ -40,21 +98,24 @@ export function createBattle(seed, difficulty) {
     seed, difficulty,
     rng: makeRng(seed),
     units: ROSTER.map((spec) => makeUnit(spec, difficulty)),
+    braziers: BRAZIERS.map((b) => ({ id: b.id, name: b.name, x: b.x, y: b.y, lit: false })),
     turn: 1,
     phase: 'title', // title | player | enemy | won | lost
     reinforcementsArrived: false,
     log: [],
     floaters: [], // damage numbers, heals, misses
     projectiles: [],
+    effects: [], // ability bursts, rings, sparkles
     banner: null, // { text, sub, t }
     shake: 0,
-    stats: { kills: 0, losses: 0, damageDealt: 0, damageTaken: 0, heals: 0 },
+    stats: { kills: 0, losses: 0, damageDealt: 0, damageTaken: 0, heals: 0, braziersLit: 0, routs: 0 },
     objective: OBJECTIVE,
     time: 0,
     frozen: false,
   };
   say(state, 'Dawn at the Sunken Ford. Captain Vess holds the bridge.');
   say(state, 'Select a Thornwarden — blue tiles are moves, red are attacks.');
+  say(state, 'Light both Dawn Braziers (◆) to steady the party and gain +1 ATK.');
   return state;
 }
 
@@ -91,6 +152,43 @@ export function spawnReinforcements(state) {
   say(state, 'Horns on the toll road — three more bandits arrive from the east!');
 }
 
+// If a Thornwarden stands on a cold brazier, it catches: the party
+// steadies and mends, the bandits flinch, and the second flame brings
+// Dawnlight (+1 ATK for every Thornwarden for the rest of the battle).
+// Returns the brazier just lit, or null.
+export function checkBraziers(state) {
+  for (const brazier of state.braziers) {
+    if (brazier.lit) continue;
+    const lighter = living(state, 'player').find((u) => u.x === brazier.x && u.y === brazier.y);
+    if (!lighter) continue;
+    brazier.lit = true;
+    state.stats.braziersLit += 1;
+    addEffect(state, 'flare', brazier.x, brazier.y, { color: '#ffd166', life: 1.4, radius: 1.6 });
+    state.floaters.push({
+      x: brazier.x, y: brazier.y, text: 'BRAZIER LIT!', color: '#ffd166', big: true, t: 0, life: 1.6,
+    });
+    say(state, lighter.name + ' lights the ' + brazier.name + ' — dawnfire steadies the Thornwardens!');
+    for (const hero of living(state, 'player')) {
+      shiftMorale(state, hero, 12, 'brazier light');
+      if (hero.hp < hero.maxHp) {
+        const restored = Math.min(4, hero.maxHp - hero.hp);
+        hero.hp += restored;
+        state.stats.heals += restored;
+      }
+    }
+    for (const foe of living(state, 'enemy')) shiftMorale(state, foe, -8, 'the braziers burn');
+    if (state.stats.braziersLit >= state.braziers.length) {
+      for (const hero of living(state, 'player')) hero.atk += 1;
+      state.banner = {
+        text: 'DAWNLIGHT', sub: 'Both braziers burn — every Thornwarden gains +1 ATK!', t: 2.2,
+      };
+      say(state, 'Both Dawn Braziers burn: Dawnlight! Every Thornwarden +1 ATK.');
+    }
+    return brazier;
+  }
+  return null;
+}
+
 // Win/lose is checked after every blow: the map always ends.
 export function checkBattleEnd(state) {
   if (state.phase === 'won' || state.phase === 'lost') return state.phase;
@@ -111,7 +209,8 @@ export function checkBattleEnd(state) {
 
 export function battleRating(state) {
   if (state.phase !== 'won') return '—';
-  const score = 100 - (state.turn - 6) * 4 - state.stats.losses * 18;
+  const score = 100 - (state.turn - 6) * 4 - state.stats.losses * 18
+    + state.stats.braziersLit * 5 + state.stats.routs * 2;
   if (score >= 92) return 'S';
   if (score >= 78) return 'A';
   if (score >= 60) return 'B';

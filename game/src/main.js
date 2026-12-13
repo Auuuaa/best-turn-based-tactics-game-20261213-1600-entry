@@ -18,7 +18,8 @@ import { drawUnits } from './render-units.js';
 import { setupShot } from './shots.js';
 import { isMuted, setMuted, sfx, startAmbience } from './audio.js';
 import {
-  byId, checkBattleEnd, createBattle, living, say, spawnReinforcements, unitAt,
+  addEffect, byId, checkBattleEnd, checkBraziers, createBattle, living,
+  moraleStatus, say, spawnReinforcements, unitAt,
 } from './state.js';
 
 const canvas = document.getElementById('game');
@@ -60,7 +61,7 @@ function refreshOverlays() {
       ui.attackTiles = attackTilesFrom(sel, sel.x, sel.y);
       // Before moving, the weapon diamond is a faint promise; once the
       // unit has moved (or is aiming an ability) it burns full red.
-      ui.attackAlpha = sel.moved || ui.abilityMode ? 0.32 : 0.15;
+      ui.attackAlpha = sel.moved || ui.abilityMode ? 0.3 : 0.1;
     }
     if (ui.moveTiles && ui.cursor) {
       const tile = ui.moveTiles.get(key(ui.cursor.x, ui.cursor.y));
@@ -171,6 +172,9 @@ async function performAttack(attacker, defender, opts) {
   await wait(420);
 
   if (options.splash && result.hit) {
+    addEffect(state, 'nova', defender.x, defender.y,
+      { color: '#ff8a3a', life: 1.0, radius: 1.7 });
+    state.shake = Math.max(state.shake, 6);
     for (const other of living(state, defender.side)) {
       if (other.id !== defender.id && manhattan(other.x, other.y, defender.x, defender.y) === 1) {
         const splash = strike(state, attacker, other, { scale: options.splash });
@@ -196,6 +200,7 @@ async function finishPlayerUnit(unit) {
   unit.acted = true;
   ui.abilityMode = false;
   if (ui.selected === unit) ui.selected = null;
+  if (checkBraziers(state)) sfx.heal();
   if (afterAction()) return;
   if (state.phase === 'player' && living(state, 'player').every((u) => u.acted)) {
     say(state, 'All Thornwardens have acted — the bandits move.');
@@ -210,6 +215,7 @@ async function useAbility(unit, targetTile, targetUnit) {
   ui.abilityMode = false;
   if (unit.cls === 'knight') {
     unit.braced = 2;
+    addEffect(state, 'shield', unit.x, unit.y, { color: '#8cdcff', life: 1.0, radius: 1.2 });
     say(state, unit.name + ' sets Shieldwall: +4 DEF, +20 evade until next turn.');
     sfx.turn();
     await wait(350);
@@ -219,6 +225,8 @@ async function useAbility(unit, targetTile, targetUnit) {
     await wait(450);
   } else if (unit.cls === 'archer' && targetTile) {
     say(state, unit.name + ' looses a Volley over the toll line!');
+    addEffect(state, 'volley', targetTile.x, targetTile.y,
+      { color: '#e8ddc0', life: 1.0, radius: 1.4 });
     sfx.bow();
     const victims = living(state, 'enemy').filter(
       (u) => manhattan(u.x, u.y, targetTile.x, targetTile.y) <= 1);
@@ -255,6 +263,9 @@ async function runEnemyPhase() {
     if (foe.dead || state.phase !== 'enemy') continue;
     ui.cursor = { x: foe.x, y: foe.y };
     const action = chooseEnemyAction(state, foe);
+    if (action && action.fleeing) {
+      say(state, foe.name + ' is Routed and flees east instead of fighting!');
+    }
     if (action && action.path && action.path.length > 1) {
       ui.busy = true;
       await animateMove(foe, action.path);
@@ -286,7 +297,14 @@ function startPlayerTurn() {
     unit.movedTiles = 0;
     if (unit.cooldown > 0) unit.cooldown -= 1;
     if (unit.braced > 0) unit.braced -= 1;
+    // Nerve slowly mends with each dawn; the routed may rally, the
+    // inspired cool back toward steady.
+    if (!unit.dead && !unit.enraged) {
+      if (unit.morale < 70) unit.morale = Math.min(70, unit.morale + 4);
+      else if (unit.morale > 85) unit.morale = Math.max(85, unit.morale - 3);
+    }
   }
+  if (checkBraziers(state)) sfx.heal();
   for (const hero of living(state, 'player')) {
     if (terrainChar(hero.x, hero.y) === 'T' && hero.hp < hero.maxHp) {
       healUnit(state, hero, hero, 4);
@@ -358,6 +376,8 @@ async function boardClick(tile) {
       ui.busy = true;
       await animateMove(sel, dest.path);
       ui.busy = false;
+      // Stepping onto a cold Dawn Brazier lights it on the spot.
+      if (checkBraziers(state)) sfx.heal();
       const targets = living(state, 'enemy').filter(
         (u) => inWeaponRange(sel, sel.x, sel.y, u.x, u.y));
       say(state, sel.name + ' moves to the ' +
@@ -461,27 +481,60 @@ bindInput(canvas, {
 
 function drawBackdrop() {
   const g = ctx.createLinearGradient(0, 0, 0, VIEW_H);
-  g.addColorStop(0, '#2e3d33');
-  g.addColorStop(0.5, '#24301f');
-  g.addColorStop(1, '#171f14');
+  g.addColorStop(0, '#33443a');
+  g.addColorStop(0.5, '#26351f');
+  g.addColorStop(1, '#141d10');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  // Dawn glow and far hills behind the panels.
-  const glow = ctx.createRadialGradient(1050, 90, 10, 1050, 90, 420);
-  glow.addColorStop(0, 'rgba(255,190,110,0.35)');
+  // Dawn breaking in the east: sun disc, halo, and layered far hills
+  // with a pine skyline behind the panels.
+  const glow = ctx.createRadialGradient(1120, 70, 8, 1120, 70, 480);
+  glow.addColorStop(0, 'rgba(255,214,140,0.55)');
+  glow.addColorStop(0.35, 'rgba(255,180,100,0.22)');
   glow.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  ctx.fillStyle = 'rgba(20,32,24,0.55)';
-  ctx.beginPath();
-  ctx.moveTo(0, 640);
-  for (let x = 0; x <= VIEW_W; x += 80) {
-    ctx.quadraticCurveTo(x + 40, 600 + Math.sin(x * 0.01) * 26, x + 80, 640);
+  const ridge = (baseY, amp, color, seed) => {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, VIEW_H);
+    ctx.lineTo(0, baseY);
+    for (let x = 0; x <= VIEW_W; x += 64) {
+      ctx.quadraticCurveTo(x + 32, baseY - amp + Math.sin(x * 0.008 + seed) * amp * 0.7,
+        x + 64, baseY + Math.cos(x * 0.006 + seed) * 8);
+    }
+    ctx.lineTo(VIEW_W, VIEW_H);
+    ctx.closePath();
+    ctx.fill();
+  };
+  ridge(648, 34, 'rgba(38,58,44,0.5)', 1.3);
+  ridge(682, 26, 'rgba(24,40,28,0.65)', 4.1);
+  ctx.fillStyle = 'rgba(14,26,18,0.8)';
+  for (let x = 12; x < VIEW_W; x += 46) {
+    const h = 22 + ((x * 37) % 17);
+    const y = 700 + ((x * 13) % 9);
+    ctx.beginPath();
+    ctx.moveTo(x - 9, y);
+    ctx.lineTo(x, y - h);
+    ctx.lineTo(x + 9, y);
+    ctx.closePath(); ctx.fill();
+    ctx.fillRect(x - 1.6, y - 2, 3.2, 7);
   }
-  ctx.lineTo(VIEW_W, VIEW_H);
-  ctx.lineTo(0, VIEW_H);
-  ctx.closePath();
-  ctx.fill();
+  // Birds crossing the dawn.
+  ctx.strokeStyle = 'rgba(30,36,30,0.65)';
+  ctx.lineWidth = 2;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 5; i++) {
+    const bx = ((state.time * 14 + i * 260) % (VIEW_W + 120)) - 60;
+    const by = 92 + i * 17 + Math.sin(state.time * 2 + i * 2) * 4;
+    const flap = Math.sin(state.time * 7 + i * 1.9) * 4;
+    ctx.beginPath();
+    ctx.moveTo(bx - 9, by + flap);
+    ctx.quadraticCurveTo(bx - 3, by - 3, bx, by);
+    ctx.quadraticCurveTo(bx + 3, by - 3, bx + 9, by + flap);
+    ctx.stroke();
+  }
+  ctx.lineCap = 'butt';
 }
 
 let lastTime = performance.now();
@@ -496,6 +549,8 @@ function frame(now) {
   }
   for (const f of state.floaters) f.t += dt;
   state.floaters = state.floaters.filter((f) => f.t < f.life);
+  for (const e of state.effects) e.t += dt;
+  state.effects = state.effects.filter((e) => e.t < e.life);
   for (const p of state.projectiles) p.t += dt;
   if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 14);
 
@@ -567,6 +622,39 @@ async function autotest() {
   check('ability-mode', ui.abilityMode === true);
   await boardClick({ x: knight.x, y: knight.y });
   check('mend-healed', knight.hp > 10 && cleric.acted);
+  // Dawn Brazier: stepping onto the west hill brazier lights it, steadies
+  // the party, and counts toward Dawnlight.
+  const lancer = byId(state, 'p-lancer');
+  lancer.x = 4; lancer.y = 2; lancer.px = 4; lancer.py = 2;
+  lancer.acted = false; lancer.moved = false;
+  state.braziers[0].lit = false; // Wren may have lit it during her shot
+  state.stats.braziersLit = 0;
+  lancer.morale = 50;
+  const moraleBefore = lancer.morale;
+  check('brazier-lit', checkBraziers(state) !== null &&
+    state.braziers[0].lit && lancer.morale > moraleBefore);
+  // Morale bends the forecast: a shaken foe hits softer, an inspired
+  // hero harder, and a flank adds damage.
+  const spear = byId(state, 'e-spear');
+  spear.morale = 20;
+  check('morale-shaken', moraleStatus(spear) === 'Shaken');
+  spear.morale = 10;
+  check('morale-routed', moraleStatus(spear) === 'Routed' &&
+    chooseEnemyAction(state, spear).fleeing === true);
+  spear.morale = 70;
+  const mageUnit = byId(state, 'p-mage');
+  mageUnit.x = spear.x - 1; mageUnit.y = spear.y; mageUnit.px = mageUnit.x; mageUnit.py = mageUnit.y;
+  lancer.x = spear.x; lancer.y = spear.y + 1; lancer.px = lancer.x; lancer.py = lancer.y;
+  const flankPreview = previewAttack(state, mageUnit, spear);
+  check('flank-counted', flankPreview.flank >= 1 && flankPreview.why.includes('FLANKED'));
+  // Vess enrages when bloodied below half.
+  const vess = byId(state, 'e-captain');
+  const vessAtk = vess.atk;
+  vess.hp = Math.floor(vess.maxHp / 2);
+  mageUnit.x = vess.x - 1; mageUnit.y = vess.y; mageUnit.px = mageUnit.x; mageUnit.py = mageUnit.y;
+  mageUnit.hit = 100;
+  await performAttack(mageUnit, vess, { noCounter: true });
+  check('vess-enrage', vess.enraged === true && vess.atk === vessAtk + 2);
   // End turn: the AI must move and the round must advance.
   const turnBefore = state.turn;
   await buttonClick('endturn');

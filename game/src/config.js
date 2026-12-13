@@ -98,7 +98,8 @@ export const CLASSES = {
   captain: {
     title: 'Captain Vess', hp: 38, atk: 12, def: 5, move: 4, rangeMin: 1, rangeMax: 1,
     speed: 7, hit: 93, crit: 12, weapon: 'Vessbrand', ranged: false,
-    ability: '—', abilityNote: '', blurb: 'Took the ford, burned the tollhouse. End her.',
+    ability: 'Enrage', abilityNote: 'At half health Vess enrages: +2 ATK, +1 move, and she stops holding back.',
+    blurb: 'Took the ford, burned the tollhouse. End her — before she snaps.',
   },
 };
 
@@ -131,3 +132,25 @@ export const DIFFICULTIES = {
 };
 
 export const OBJECTIVE = 'Defeat Captain Vess and her toll-bandits. Hold the ford.';
+
+// Secondary objective: two cold Dawn Braziers flank the crossing — one on
+// the west hill, one on the east rise above the fort road. A Thornwarden
+// who ends a move on a brazier lights it: the whole party steadies
+// (+morale, mended), and with both lit the dawn itself fights for you
+// (+1 ATK for every Thornwarden, and a better battle rating).
+export const BRAZIERS = [
+  { id: 'brazier-west', name: 'West Brazier', x: 4, y: 2 },
+  { id: 'brazier-east', name: 'East Brazier', x: 9, y: 2 },
+];
+
+// Morale runs 0–100 and bends every blow: Inspired (85+) hits harder and
+// truer, Shaken (35 or less) falters, and a bandit at 15 or less Routs —
+// he breaks and runs east instead of fighting. Heroes never rout.
+export const MORALE = {
+  startHero: 75,
+  startFoe: 70,
+  startBoss: 100,
+  inspiredAt: 85,
+  shakenAt: 35,
+  routAt: 15,
+};

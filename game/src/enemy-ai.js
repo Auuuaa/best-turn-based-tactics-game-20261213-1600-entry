@@ -6,7 +6,7 @@
 
 import { previewAttack } from './combat.js';
 import { attackTilesFrom, inWeaponRange, key, manhattan, reachableTiles, terrainAt } from './pathfinding.js';
-import { living } from './state.js';
+import { living, moraleStatus } from './state.js';
 
 // Rough danger of standing on a tile: how much player damage could land
 // there next turn. The AI avoids ending its move in a firing squad.
@@ -31,15 +31,31 @@ export function chooseEnemyAction(state, foe) {
   const heroes = living(state, 'player');
   if (!heroes.length) return null;
   const reach = reachableTiles(state, foe);
+  // A routed bandit does not fight: he runs east, as far from every
+  // Thornwarden as his legs and the ground allow.
+  if (moraleStatus(foe) === 'Routed') {
+    let bestFlee = null;
+    for (const tile of reach.values()) {
+      const nearest = Math.min.apply(null, heroes.map((h) => manhattan(tile.x, tile.y, h.x, h.y)));
+      const score = nearest * 2 + tile.x - tile.cost * 0.05;
+      if (!bestFlee || score > bestFlee.score) {
+        bestFlee = { score, moveTo: tile, target: null, path: tile.path, fleeing: true };
+      }
+    }
+    return bestFlee;
+  }
   const crossedRiver = heroes.some((h) => h.x >= 6);
-  const holdFort = foe.boss && !crossedRiver && state.turn < 6;
+  // Enraged, Vess abandons her fort and comes for you herself.
+  const holdFort = foe.boss && !foe.enraged && !crossedRiver && state.turn < 6;
+  // Shaken bandits hug cover and dread open ground twice as much.
+  const nerve = moraleStatus(foe) === 'Shaken' ? 1.8 : 1;
 
   let best = null;
   for (const tile of reach.values()) {
     if (holdFort && manhattan(tile.x, tile.y, foe.x, foe.y) > 1) continue;
     const ground = terrainAt(tile.x, tile.y);
-    const cover = ground.def * 1.6 + ground.evade * 0.06;
-    const danger = dangerAt(state, tile.x, tile.y, foe) * 0.55;
+    const cover = (ground.def * 1.6 + ground.evade * 0.06) * nerve;
+    const danger = dangerAt(state, tile.x, tile.y, foe) * 0.55 * nerve;
     for (const hero of heroes) {
       if (!inWeaponRange(foe, tile.x, tile.y, hero.x, hero.y)) continue;
       const p = previewAttack(state, foe, hero, tile.x, tile.y);

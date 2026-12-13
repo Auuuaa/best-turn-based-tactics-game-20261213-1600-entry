@@ -7,7 +7,7 @@ import { BOARD_X, BOARD_Y, COLS, DIFFICULTIES, TILE, VIEW_H, VIEW_W } from './co
 import { previewAttack } from './combat.js';
 import { terrainAt } from './pathfinding.js';
 import { drawUnitFigure } from './render-units.js';
-import { battleRating, living, turnOrder } from './state.js';
+import { battleRating, living, moraleStatus, sideMorale, turnOrder } from './state.js';
 
 const PANEL_X = 756;
 const PANEL_W = VIEW_W - PANEL_X - 20;
@@ -99,6 +99,8 @@ export function drawHeader(ctx, state, ui) {
   const foes = living(state, 'enemy').length;
   ctx.fillText('Thornwardens ' + heroes + '  vs  Bandits ' + foes +
     (state.reinforcementsArrived ? '' : '  (+ reserve)') +
+    '  ·  Morale ' + sideMorale(state, 'player') + ' vs ' + sideMorale(state, 'enemy') +
+    '  ·  ◆ ' + state.stats.braziersLit + '/2 braziers' +
     '  ·  ' + DIFFICULTIES[state.difficulty].label, 560, 52);
 
   drawButton(ctx, ui, 'threat', 852, 12, 118, 36, ui.threatOn ? 'Threat: ON' : 'Threat (T)', { fontSize: 14 });
@@ -131,7 +133,16 @@ export function drawSidePanel(ctx, state, ui) {
   ctx.fillText('OBJECTIVE', x, y);
   ctx.fillStyle = '#e8dcc0';
   ctx.font = '14.5px Georgia, serif';
-  y = wrapText(ctx, state.objective, x, y + 20, PANEL_W - 36, 18, 2) + 8;
+  y = wrapText(ctx, state.objective, x, y + 20, PANEL_W - 36, 18, 2) + 4;
+  // Secondary objective tracker: the two Dawn Braziers.
+  ctx.font = 'bold 13.5px Georgia, serif';
+  state.braziers.forEach((brazier, i) => {
+    const bx = x + i * 232;
+    ctx.fillStyle = brazier.lit ? '#ffd166' : '#8a7a5c';
+    ctx.fillText((brazier.lit ? '🔥 ' : '◆ ') + brazier.name +
+      (brazier.lit ? ' — LIT' : ' — cold'), bx, y + 12);
+  });
+  y += 22;
 
   const unit = ui.focusUnit;
   if (unit) y = drawUnitCard(ctx, state, ui, unit, x, y);
@@ -146,7 +157,7 @@ export function drawSidePanel(ctx, state, ui) {
 
   // Terrain legend fills the panel foot gap and teaches the ground.
   const by = VIEW_H - 14 - 118;
-  if (y + 52 < by) {
+  if (y + 92 < by) {
     ctx.fillStyle = 'rgba(255,246,220,0.05)';
     ctx.beginPath(); ctx.roundRect(x, y, PANEL_W - 36, by - y - 12, 8); ctx.fill();
     ctx.strokeStyle = 'rgba(201,164,92,0.35)';
@@ -162,10 +173,23 @@ export function drawSidePanel(ctx, state, ui) {
       '▲ Hill: shooters +1 range & ATK',
       '♜ Fort +3 DEF, heals 4 HP',
       '≈ Ford: exposed, -10 evade',
+      '◆ Brazier: light both = +1 ATK',
+      '⚑ Morale: flank, rout the shaken',
     ];
     legend.forEach((line, i) => {
       ctx.fillText(line, x + 14 + (i % 2) * 232, y + 40 + Math.floor(i / 2) * 18);
     });
+  } else if (by - y > 38) {
+    // Compact strip when the forecast leaves only a sliver: still teach
+    // the two systems that decide this battle.
+    ctx.fillStyle = 'rgba(255,246,220,0.05)';
+    ctx.beginPath(); ctx.roundRect(x, y, PANEL_W - 36, by - y - 10, 8); ctx.fill();
+    ctx.strokeStyle = 'rgba(201,164,92,0.35)';
+    ctx.stroke();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#e8dcc0';
+    ctx.font = '12.5px Georgia, serif';
+    ctx.fillText('◆ Light both Dawn Braziers = Dawnlight (+1 ATK)   ·   ⚑ Flank the foe, break his morale, rout him', x + 14, y + 20, PANEL_W - 64);
   }
 
   // Action buttons pinned to the panel foot.
@@ -218,6 +242,19 @@ function drawUnitCard(ctx, state, ui, unit, x, y) {
   ctx.textAlign = 'center';
   ctx.fillText(unit.hp + ' / ' + unit.maxHp + ' HP', x + 100 + bw / 2, y + 72);
   ctx.textAlign = 'left';
+  // Morale bar: gold when inspired, violet when shaken, red when routed.
+  const status = moraleStatus(unit);
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(x + 100, y + 79, bw, 11);
+  ctx.fillStyle = status === 'Inspired' ? '#ffd166'
+    : status === 'Shaken' ? '#9a86c8' : status === 'Routed' ? '#e84a3a' : '#7ab8c8';
+  ctx.fillRect(x + 101, y + 80, (bw - 2) * (unit.morale / 100), 9);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 10.5px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('MORALE ' + unit.morale + ' · ' + status.toUpperCase() +
+    (unit.enraged ? ' · ENRAGED' : ''), x + 100 + bw / 2, y + 88);
+  ctx.textAlign = 'left';
 
   y += 100;
   const ground = terrainAt(unit.x, unit.y);
@@ -268,8 +305,13 @@ function drawForecast(ctx, state, ui, x, y) {
   ctx.fillStyle = '#f5ecd2';
   ctx.font = '16px Georgia, serif';
   ctx.fillText(p.hit + '% hit · ' + p.crit + '% crit' + (p.lethal ? ' · LETHAL!' : ''), x + 118, y + 56);
-  ctx.font = '14px Georgia, serif';
   ctx.fillStyle = '#e8dcc0';
+  let whySize = 14;
+  ctx.font = whySize + 'px Georgia, serif';
+  while (ctx.measureText(p.why).width > PANEL_W - 64 && whySize > 10.5) {
+    whySize -= 0.5;
+    ctx.font = whySize + 'px Georgia, serif';
+  }
   ctx.fillText(p.why, x + 14, y + 80);
   ctx.fillStyle = p.counter ? '#ffab94' : '#9fe8a8';
   ctx.fillText(p.counter
@@ -353,16 +395,30 @@ export function drawBanner(ctx, state) {
   const alpha = Math.min(1, b.t / 0.5, 2.2 - b.t + 0.5);
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-  ctx.fillStyle = 'rgba(20,14,8,0.72)';
-  ctx.fillRect(0, 268, VIEW_W, 96);
-  ctx.fillStyle = '#c9a45c';
-  ctx.fillRect(0, 268, VIEW_W, 2);
-  ctx.fillRect(0, 362, VIEW_W, 2);
+  // Cinematic phase banner: dark band, gold rules, flanking swords,
+  // and a soft glow behind the words.
+  const band = ctx.createLinearGradient(0, 270, 0, 358);
+  band.addColorStop(0, 'rgba(16,11,6,0.45)');
+  band.addColorStop(0.25, 'rgba(20,14,8,0.84)');
+  band.addColorStop(0.75, 'rgba(20,14,8,0.84)');
+  band.addColorStop(1, 'rgba(16,11,6,0.45)');
+  ctx.fillStyle = band;
+  ctx.fillRect(0, 270, VIEW_W, 88);
+  const rule = ctx.createLinearGradient(0, 0, VIEW_W, 0);
+  rule.addColorStop(0, 'rgba(201,164,92,0)');
+  rule.addColorStop(0.5, '#e8c85a');
+  rule.addColorStop(1, 'rgba(201,164,92,0)');
+  ctx.fillStyle = rule;
+  ctx.fillRect(0, 277, VIEW_W, 2.4);
+  ctx.fillRect(0, 350, VIEW_W, 2.4);
   ctx.textAlign = 'center';
+  ctx.shadowColor = 'rgba(255,180,80,0.65)';
+  ctx.shadowBlur = 22;
   ctx.fillStyle = '#ffe9a8';
-  ctx.font = 'bold 40px Georgia, serif';
-  ctx.fillText(b.text, VIEW_W / 2, 314);
-  ctx.fillStyle = '#e8dcc0';
+  ctx.font = 'bold 42px Georgia, serif';
+  ctx.fillText('⚔  ' + b.text + '  ⚔', VIEW_W / 2, 318);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#f0e4c8';
   ctx.font = 'italic 17px Georgia, serif';
   ctx.fillText(b.sub, VIEW_W / 2, 342);
   ctx.restore();
@@ -391,6 +447,7 @@ export function drawTitle(ctx, state, ui) {
     'Captain Vess and her toll-bandits hold the only bridge for twenty miles.',
     'Lead five Thornwardens — knight, archer, mage, cleric, lancer — across the river.',
     'Woods and hills are armour. The ford is a trap. Every blow is forecast before it lands.',
+    'Light the Dawn Braziers, flank the shaken, rout the broken — but beware Vess enraged.',
   ];
   intro.forEach((line, i) => ctx.fillText(line, VIEW_W / 2, 248 + i * 25));
 
@@ -427,17 +484,19 @@ export function drawHelp(ctx, state, ui) {
     ['Terrain', 'Thornwood +2 DEF/+20 evade · Hill +1 DEF, shooters +1 range & ATK · Ruined fort +3 DEF and heals · Ford exposes you (-10 evade) · River & crags block.'],
     ['Threat zone [T]', 'Red hatch = every tile the bandits could strike next turn. End your move outside it, or in deep cover.'],
     ['Turn order', 'The bar under the board is initiative, fastest first. Dim portraits have already acted.'],
-    ['The reserve', 'Thin the bandits out and Vess calls three more from the toll road. The battle ends only when the ford is clear — or your wardens fall.'],
+    ['Morale & rout', 'Kills, crits and mends move nerve. Inspired (85+) +1 ATK/+5 hit; Shaken (35-) -1/-10; a bandit at 15- Routs and flees east. Flanking a foe with allies beside him adds damage and hit.'],
+    ['Dawn Braziers ◆', 'Stand on a brazier to light it: party +morale and mended, bandits flinch. Both lit = Dawnlight, +1 ATK for every Thornwarden and a better rating.'],
+    ['Vess enrages', 'At half health Captain Vess snaps: +2 ATK, +1 move, no more holding her fort. Thin the bandits and she also calls three more from the toll road.'],
     ['Keys', 'Arrows/WASD cursor · Enter select/confirm · Esc cancel · Space wait · E end turn · M sound · R restart.'],
   ];
-  let y = 156;
+  let y = 148;
   for (const [title, body] of rows) {
     ctx.fillStyle = '#ffe9a8';
-    ctx.font = 'bold 16px Georgia, serif';
+    ctx.font = 'bold 15px Georgia, serif';
     ctx.fillText(title, 340, y);
     ctx.fillStyle = '#e8dcc0';
-    ctx.font = '14.5px Georgia, serif';
-    y = wrapText(ctx, body, 340, y + 20, 600, 18, 3) + 12;
+    ctx.font = '13.5px Georgia, serif';
+    y = wrapText(ctx, body, 340, y + 18, 600, 16, 3) + 7;
   }
   drawButton(ctx, ui, 'close-help', VIEW_W / 2 - 110, 592, 220, 44, 'Back to battle', { primary: true, fontSize: 17 });
 }
@@ -470,10 +529,12 @@ export function drawEndScreen(ctx, state, ui) {
     ['Thornwardens lost', String(s.losses)],
     ['Damage dealt / taken', s.damageDealt + ' / ' + s.damageTaken],
     ['Healing done', String(s.heals) + ' HP'],
+    ['Dawn Braziers lit', s.braziersLit + ' / 2' + (s.braziersLit >= 2 ? '  (Dawnlight!)' : '')],
+    ['Bandits routed', String(s.routs)],
     ['Difficulty', DIFFICULTIES[state.difficulty].label],
   ];
-  let y = won ? 348 : 280;
-  ctx.font = '16px Georgia, serif';
+  let y = won ? 340 : 272;
+  ctx.font = '15.5px Georgia, serif';
   for (const [label, value] of rows) {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#a99a78';
@@ -481,7 +542,7 @@ export function drawEndScreen(ctx, state, ui) {
     ctx.textAlign = 'right';
     ctx.fillStyle = '#f5ecd2';
     ctx.fillText(value, 810, y);
-    y += 27;
+    y += 24;
   }
   drawButton(ctx, ui, 'play-again', VIEW_W / 2 - 150, 528, 300, 52, '↻  Fight again', { primary: true, fontSize: 20 });
 }
