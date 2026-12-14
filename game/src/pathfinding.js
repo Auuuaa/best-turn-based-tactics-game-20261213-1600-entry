@@ -2,8 +2,18 @@
 // Dijkstra over terrain costs for movement (woods and hills are slow, the
 // river and crags are walls), Manhattan diamonds for weapon range.
 
-import { COLS, MAP_ROWS, ROWS, TERRAIN } from './config.js';
-import { unitAt } from './state.js';
+import { COLS, MAP_ROWS, ROWS, SURGE, TERRAIN } from './config.js';
+import { surgeActive, unitAt } from './state.js';
+
+// Terrain with the river's mood applied: during a ford surge the
+// shallow crossing deepens — dearer to enter, crueller to stand in.
+export function groundAt(state, x, y) {
+  const ground = terrainAt(x, y);
+  if (terrainChar(x, y) === 'S' && surgeActive(state)) {
+    return { ...ground, cost: SURGE.fordCost, evade: SURGE.fordEvade };
+  }
+  return ground;
+}
 
 export function inBounds(x, y) {
   return x >= 0 && y >= 0 && x < COLS && y < ROWS;
@@ -41,7 +51,7 @@ export function reachableTiles(state, unit) {
       const nx = cur.x + dx;
       const ny = cur.y + dy;
       if (!inBounds(nx, ny)) continue;
-      const ground = terrainAt(nx, ny);
+      const ground = groundAt(state, nx, ny);
       if (!ground.pass) continue;
       const occupant = unitAt(state, nx, ny);
       if (occupant && occupant.side !== unit.side) continue;

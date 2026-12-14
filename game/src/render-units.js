@@ -405,7 +405,7 @@ export function drawUnits(ctx, state, ui) {
     if (unit.dead && unit.deathT > 1.1) continue;
     const cx = BOARD_X + unit.px * TILE + TILE / 2 + unit.lungeX;
     const baseY = BOARD_Y + unit.py * TILE + TILE - 6 + unit.lungeY;
-    const scale = unit.boss ? 1.42 : unit.cls === 'lancer' || unit.cls === 'wolf' ? 1.18 : 1.26;
+    const scale = unit.boss ? 1.58 : unit.cls === 'lancer' || unit.cls === 'wolf' ? 1.32 : 1.42;
     ctx.save();
     if (unit.dead) ctx.globalAlpha = Math.max(0, 1 - unit.deathT / 1.1);
     if (unit.acted && state.phase === 'player' && unit.side === 'player') ctx.globalAlpha *= 0.68;
@@ -446,7 +446,19 @@ export function drawUnits(ctx, state, ui) {
       ctx.lineWidth = 6;
       ctx.beginPath(); ctx.arc(cx, baseY - 24, 29, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
     }
+    // Rim-light pass: a faction-coloured halo silhouette behind the
+    // crisp figure, so every unit pops off the meadow at a glance.
+    ctx.save();
+    ctx.shadowColor = unit.side === 'player' ? 'rgba(63,210,240,0.95)' : 'rgba(255,106,66,0.95)';
+    ctx.shadowBlur = unit.boss ? 20 : 13;
     drawUnitFigure(ctx, unit, cx, baseY, scale, state.time);
+    ctx.restore();
+    ctx.save();
+    ctx.shadowColor = 'rgba(8,14,8,0.85)';
+    ctx.shadowBlur = 5;
+    ctx.shadowOffsetY = 2;
+    drawUnitFigure(ctx, unit, cx, baseY, scale, state.time);
+    ctx.restore();
     if (unit.flash > 0) {
       ctx.globalAlpha = Math.min(0.75, unit.flash * 2);
       ctx.fillStyle = '#ffffff';
@@ -465,50 +477,52 @@ export function drawUnits(ctx, state, ui) {
 }
 
 function drawHpBar(ctx, unit, cx, baseY) {
-  const w = 50;
+  const w = 56;
   const x = cx - w / 2;
   const y = baseY + 9;
-  ctx.fillStyle = 'rgba(12,16,10,0.88)';
-  ctx.beginPath(); ctx.roundRect(x - 2, y - 2, w + 4, 13, 4); ctx.fill();
-  ctx.strokeStyle = unit.side === 'player' ? 'rgba(63,210,240,0.85)' : 'rgba(255,122,82,0.85)';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath(); ctx.roundRect(x - 2, y - 2, w + 4, 13, 4); ctx.stroke();
+  ctx.fillStyle = 'rgba(10,14,8,0.92)';
+  ctx.beginPath(); ctx.roundRect(x - 2.5, y - 2.5, w + 5, 15, 5); ctx.fill();
+  ctx.strokeStyle = unit.side === 'player' ? '#3fd2f0' : '#ff7a52';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(x - 2.5, y - 2.5, w + 5, 15, 5); ctx.stroke();
   const frac = Math.max(0, unit.hp / unit.maxHp);
   const barGrad = ctx.createLinearGradient(x, y, x, y + 9);
   if (frac > 0.5) { barGrad.addColorStop(0, '#8ef08e'); barGrad.addColorStop(1, '#3fae4e'); }
   else if (frac > 0.25) { barGrad.addColorStop(0, '#ffe28a'); barGrad.addColorStop(1, '#d8a83a'); }
   else { barGrad.addColorStop(0, '#ff9a7a'); barGrad.addColorStop(1, '#d83a2a'); }
   ctx.fillStyle = 'rgba(255,255,255,0.14)';
-  ctx.fillRect(x, y, w, 9);
+  ctx.fillRect(x, y, w, 10);
   ctx.fillStyle = barGrad;
-  ctx.fillRect(x, y, w * frac, 9);
+  ctx.fillRect(x, y, w * frac, 10);
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.fillRect(x, y, w * frac, 3);
   // Segment ticks every 10 HP.
   ctx.fillStyle = 'rgba(12,16,10,0.55)';
   for (let hp = 10; hp < unit.maxHp; hp += 10) {
-    ctx.fillRect(x + (w * hp) / unit.maxHp - 0.7, y, 1.4, 9);
+    ctx.fillRect(x + (w * hp) / unit.maxHp - 0.7, y, 1.4, 10);
   }
-  ctx.font = 'bold 11px Georgia, serif';
+  ctx.font = 'bold 12px Georgia, serif';
   ctx.textAlign = 'center';
-  ctx.lineWidth = 3.4;
-  ctx.strokeStyle = 'rgba(10,14,8,0.9)';
-  ctx.strokeText(unit.hp + '/' + unit.maxHp, cx, y + 8.6);
+  ctx.lineWidth = 3.6;
+  ctx.strokeStyle = 'rgba(10,14,8,0.92)';
+  ctx.strokeText(unit.hp + '/' + unit.maxHp, cx, y + 9.4);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(unit.hp + '/' + unit.maxHp, cx, y + 8.6);
+  ctx.fillText(unit.hp + '/' + unit.maxHp, cx, y + 9.4);
 }
 
 function drawNameplate(ctx, unit, cx, baseY, scale, time) {
   const label = unit.boss ? '★ ' + unit.name.toUpperCase() : unit.name;
-  ctx.font = 'bold 11px Georgia, serif';
-  const w = ctx.measureText(label).width + 13;
-  const y = baseY - 74 * scale + 6;
-  ctx.fillStyle = unit.side === 'player' ? 'rgba(8,52,72,0.82)' : 'rgba(72,20,12,0.85)';
-  ctx.beginPath(); ctx.roundRect(cx - w / 2, y - 11, w, 16, 8); ctx.fill();
-  ctx.strokeStyle = unit.boss ? '#ffd166' : unit.side === 'player' ? 'rgba(63,210,240,0.8)' : 'rgba(255,122,82,0.8)';
-  ctx.lineWidth = unit.boss ? 2 : 1.3;
-  ctx.beginPath(); ctx.roundRect(cx - w / 2, y - 11, w, 16, 8); ctx.stroke();
+  ctx.font = 'bold ' + (unit.boss ? 13 : 12.5) + 'px Georgia, serif';
+  const w = ctx.measureText(label).width + 16;
+  const y = baseY - 74 * scale + 4;
+  ctx.fillStyle = unit.side === 'player' ? 'rgba(6,44,64,0.9)' : 'rgba(66,16,8,0.92)';
+  ctx.beginPath(); ctx.roundRect(cx - w / 2, y - 13, w, 19, 9); ctx.fill();
+  ctx.strokeStyle = unit.boss ? '#ffd166' : unit.side === 'player' ? '#3fd2f0' : '#ff7a52';
+  ctx.lineWidth = unit.boss ? 2.4 : 1.8;
+  ctx.beginPath(); ctx.roundRect(cx - w / 2, y - 13, w, 19, 9); ctx.stroke();
   ctx.fillStyle = '#fff6dc';
   ctx.textAlign = 'center';
-  ctx.fillText(label, cx, y + 1.4);
+  ctx.fillText(label, cx, y + 1.6);
   // Morale marker beside the name: gold star, violet drop, rout flag.
   const status = moraleStatus(unit);
   if (status !== 'Steady') {
@@ -606,6 +620,48 @@ function drawEffects(ctx, state) {
         ctx.moveTo(ax - 2.6, ay - 1); ctx.lineTo(ax + 1.6, ay + 2.6); ctx.lineTo(ax + 1, ay - 3);
         ctx.closePath(); ctx.fill();
       }
+    } else if (e.kind === 'slash') {
+      // A crescent slash arc sweeping across the victim, with impact
+      // sparks — melee you can feel from the thumbnail.
+      ctx.globalAlpha = 1 - t * 0.85;
+      const sweep = -0.9 + t * 1.9;
+      for (const [r, width, alpha] of [[34, 11, 0.35], [34, 6, 0.75], [30, 2.6, 1]]) {
+        ctx.strokeStyle = e.color;
+        ctx.globalAlpha = (1 - t * 0.85) * alpha;
+        ctx.lineWidth = width * e.radius;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(cx, cy - 14, r * e.radius, sweep - 0.85, sweep + 0.25);
+        ctx.stroke();
+      }
+      ctx.lineCap = 'butt';
+      ctx.globalAlpha = 1 - t;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2 + 0.3;
+        const r0 = 10 + t * 26;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * r0, cy - 14 + Math.sin(ang) * r0 * 0.85);
+        ctx.lineTo(cx + Math.cos(ang) * (r0 + 13), cy - 14 + Math.sin(ang) * (r0 + 13) * 0.85);
+        ctx.stroke();
+      }
+    } else if (e.kind === 'splash') {
+      // Surge water erupting around a wader: foam ring + droplets.
+      ctx.globalAlpha = 1 - t * 0.6;
+      ctx.strokeStyle = 'rgba(220,245,255,0.95)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 20, (14 + t * 30) * e.radius, (6 + t * 12) * e.radius, 0, 0, 7);
+      ctx.stroke();
+      for (let i = 0; i < 14; i++) {
+        const ang = (i / 14) * Math.PI * 2;
+        const dist = (10 + t * 30) * e.radius;
+        const sx = cx + Math.cos(ang) * dist;
+        const sy = cy + 16 + Math.sin(ang) * dist * 0.4 - Math.sin(t * Math.PI) * 30 - (i % 3) * 6;
+        ctx.fillStyle = i % 2 ? '#c8ecff' : '#ffffff';
+        ctx.beginPath(); ctx.arc(sx, sy, 3.2, 0, 7); ctx.fill();
+      }
     } else if (e.kind === 'hit') {
       ctx.globalAlpha = 1 - t;
       ctx.strokeStyle = e.color;
@@ -673,23 +729,23 @@ function drawProjectiles(ctx, state) {
 function drawFloaters(ctx, state) {
   for (const f of state.floaters) {
     const t = f.t / f.life;
-    const cx = BOARD_X + f.x * TILE + TILE / 2;
-    const cy = BOARD_Y + f.y * TILE + 8 - t * 40;
+    const cx = BOARD_X + f.x * TILE + TILE / 2 + (f.dx || 0);
+    const cy = BOARD_Y + f.y * TILE + 8 - t * 40 + (f.dy || 0);
     // Pop in oversized, settle, then fade — damage you cannot miss.
     const pop = t < 0.16 ? 0.75 + (t / 0.16) * 0.37 : t < 0.3 ? 1.12 - ((t - 0.16) / 0.14) * 0.12 : 1;
     ctx.save();
     ctx.globalAlpha = t < 0.72 ? 1 : 1 - (t - 0.72) / 0.28;
     ctx.translate(cx, cy);
     ctx.scale(pop, pop);
-    ctx.font = 'bold ' + (f.big ? 26 : 19) + 'px Georgia, serif';
+    ctx.font = 'bold ' + (f.big ? 30 : 21) + 'px Georgia, serif';
     ctx.textAlign = 'center';
-    const w = ctx.measureText(f.text).width + 15;
-    ctx.fillStyle = 'rgba(16,12,8,0.58)';
-    ctx.beginPath(); ctx.roundRect(-w / 2, -21, w, 28, 8); ctx.fill();
+    const w = ctx.measureText(f.text).width + 20;
+    ctx.fillStyle = 'rgba(14,10,6,0.72)';
+    ctx.beginPath(); ctx.roundRect(-w / 2, -27, w, 36, 10); ctx.fill();
     ctx.strokeStyle = f.color;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.roundRect(-w / 2, -21, w, 28, 8); ctx.stroke();
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.roundRect(-w / 2, -27, w, 36, 10); ctx.stroke();
+    ctx.lineWidth = 6;
     ctx.strokeStyle = 'rgba(20,16,10,0.9)';
     ctx.strokeText(f.text, 0, 0);
     ctx.fillStyle = f.color;

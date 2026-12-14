@@ -4,9 +4,12 @@
 // hill, fort, ford). Kills and crits shake nerve; Vess enrages at half
 // health; bandits whose morale collapses rout off the field.
 
-import { terrainAt, terrainChar } from './pathfinding.js';
+import { groundAt, terrainAt, terrainChar } from './pathfinding.js';
 import { inWeaponRange, manhattan } from './pathfinding.js';
-import { addEffect, living, moraleStatus, say, shiftMorale } from './state.js';
+import {
+  addEffect, chainBonus, living, moraleStatus, resetChain, say, shiftMorale,
+  surgeActive,
+} from './state.js';
 
 function magicClass(unit) {
   return unit.cls === 'mage' || unit.cls === 'hexer';
@@ -49,11 +52,13 @@ export function attackPower(unit, fromX, fromY) {
 export function previewAttack(state, attacker, defender, fromX, fromY) {
   const fx = fromX === undefined ? attacker.x : fromX;
   const fy = fromY === undefined ? attacker.y : fromY;
-  const ground = terrainAt(defender.x, defender.y);
+  const ground = groundAt(state, defender.x, defender.y);
   const rawDef = defender.def + ground.def + (defender.braced > 0 ? 4 : 0);
   const effectiveDef = magicClass(attacker) ? Math.floor(rawDef / 2) : rawDef;
   const flank = Math.min(2, flankers(state, attacker, defender));
-  const damage = Math.max(1, attackPower(attacker, fx, fy) + flank - effectiveDef);
+  // Chain momentum: consecutive landed hits this turn hit harder.
+  const chain = chainBonus(state, attacker.side);
+  const damage = Math.max(1, attackPower(attacker, fx, fy) + flank + chain - effectiveDef);
   const evade = ground.evade + (defender.braced > 0 ? 20 : 0);
   const hit = Math.max(35, Math.min(100,
     attacker.hit + moraleHit(attacker) + flank * 5 - evade));
@@ -74,7 +79,11 @@ export function previewAttack(state, attacker, defender, fromX, fromY) {
   if (defender.braced > 0) notes.push(defender.name + ' is braced behind Shieldwall (-20 hit)');
   else if (evade > 0) notes.push(defender.name + ' has ' + ground.name + ' cover (-' + evade + ' hit)');
   else if (evade < 0) notes.push(defender.name + ' is exposed in the ford (+' + (-evade) + ' hit)');
-  if (flank > 0) notes.push('FLANKED x' + flank + ' (+' + flank + ' dmg, +' + flank * 5 + ' hit)');
+  if (flank > 0) notes.push('FLANKED x' + flank + ' (+' + flank + ' dmg)');
+  if (chain > 0) notes.push('CHAIN x' + (state.chain.count + 1) + ' (+' + chain + ' dmg)');
+  if (surgeActive(state) && terrainChar(defender.x, defender.y) === 'S') {
+    notes.push('FORD SURGE: exposed (+25 hit)');
+  }
   const atkStatus = moraleStatus(attacker);
   if (atkStatus !== 'Steady') {
     notes.push(attacker.name + ' is ' + atkStatus + ' (' +
@@ -82,7 +91,7 @@ export function previewAttack(state, attacker, defender, fromX, fromY) {
   }
   return {
     damage, hit, crit: attacker.crit, lethal: damage >= defender.hp,
-    counter, counterDamage, counterHit, flank,
+    counter, counterDamage, counterHit, flank, chain,
     groundName: ground.name, evade,
     why: notes.length ? notes.join(' · ') : 'No cover — a clean shot.',
   };
@@ -114,24 +123,56 @@ export function strike(state, attacker, defender, opts) {
   const options = opts || {};
   const scale = options.scale === undefined ? 1 : options.scale;
   const preview = previewAttack(state, attacker, defender);
+  const chainEligible = options.chain !== false;
   const roll = state.rng() * 100;
   if (roll >= preview.hit) {
-    addFloater(state, defender.x, defender.y, 'MISS', '#cfd8e3');
+    addFloater(state, defender.x, defender.y, 'MISS', '#cfd8e3', true);
     say(state, attacker.name + ' misses ' + defender.name + ' — ' + preview.why);
     shiftMorale(state, attacker, -3, 'a wasted blow');
+    // A miss snaps the chain: momentum dies with the wasted blow.
+    if (chainEligible && state.chain.side === attacker.side && state.chain.count > 0) {
+      say(state, 'The chain breaks at x' + state.chain.count + '!');
+      addFloater(state, attacker.x, attacker.y, 'CHAIN BROKEN', '#c9b8e8');
+      resetChain(state);
+    }
     return { hit: false, damage: 0, killed: false, preview };
   }
   const crit = state.rng() * 100 < preview.crit;
-  let damage = Math.max(1, Math.round(preview.damage * scale));
+  // Counterattacks (chain:false) never spend or earn chain bonus.
+  const baseDamage = chainEligible ? preview.damage : Math.max(1, preview.damage - preview.chain);
+  let damage = Math.max(1, Math.round(baseDamage * scale));
   if (crit) damage = Math.round(damage * 1.5);
   defender.hp = Math.max(0, defender.hp - damage);
   defender.flash = 0.35;
   if (attacker.side === 'player') state.stats.damageDealt += damage;
   else state.stats.damageTaken += damage;
   addFloater(state, defender.x, defender.y, (crit ? 'CRIT ' : '') + '-' + damage,
-    crit ? '#ffd166' : defender.side === 'player' ? '#ff8a7a' : '#ffe9a8', crit);
-  addEffect(state, crit ? 'burst' : 'hit', defender.x, defender.y,
-    { color: crit ? '#ffd166' : '#fff3c4', life: crit ? 0.8 : 0.5, radius: crit ? 1.3 : 0.9 });
+    crit ? '#ffd166' : defender.side === 'player' ? '#ff8a7a' : '#ffe9a8', true);
+  // Melee lands as a slash arc, ranged as an impact burst — either way
+  // the blow reads across the whole board.
+  addEffect(state, attacker.ranged ? (crit ? 'burst' : 'hit') : 'slash',
+    defender.x, defender.y,
+    { color: crit ? '#ffd166' : '#fff3c4', life: crit ? 0.85 : 0.6, radius: crit ? 1.45 : 1.1 });
+  // Chain: this landed hit feeds the next one.
+  if (chainEligible) {
+    if (state.chain.side !== attacker.side) state.chain = { side: attacker.side, count: 0 };
+    state.chain.count += 1;
+    if (attacker.side === 'player') {
+      state.stats.bestChain = Math.max(state.stats.bestChain, state.chain.count);
+    }
+    if (state.chain.count >= 2) {
+      const bonus = chainBonus(state, attacker.side);
+      state.floaters.push({
+        x: attacker.x, y: attacker.y, text: '⚔ CHAIN x' + state.chain.count +
+          (bonus > 0 ? '  next +' + bonus : ''),
+        color: attacker.side === 'player' ? '#ffd166' : '#ff9a86',
+        big: state.chain.count >= 3, t: 0, life: 1.4,
+      });
+      say(state, 'Chain x' + state.chain.count + '! ' +
+        (attacker.side === 'player' ? 'Thornwardens' : 'Bandits') +
+        ' hit +' + bonus + ' harder while it lasts.');
+    }
+  }
   let killed = false;
   if (defender.hp <= 0 && !defender.dead) {
     defender.dead = true;

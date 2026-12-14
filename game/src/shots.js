@@ -32,9 +32,14 @@ function midBattle(state) {
   // Wren has lit the west Dawn Brazier; the east one still waits cold.
   state.braziers[0].lit = true;
   state.stats.braziersLit = 1;
+  // Turn 3: the ford is surging and the Thornwardens are mid-chain.
+  state.surge.active = true;
+  state.stats.surges = 1;
+  state.chain = { side: 'player', count: 3 };
+  state.stats.bestChain = 3;
   state.log = [];
-  say(state, 'Wren lights the West Brazier — dawnfire steadies the Thornwardens!');
-  say(state, 'Bram pins Hogg on the bridge. Wren, Inspired, prices the flank shot.');
+  say(state, 'FORD SURGE! The current rises: ford cost 4, -25 evade in the water.');
+  say(state, 'Chain x3! Bram pins Hogg on the bridge — Wren prices the flank shot at +3 damage.');
 }
 
 export function setupShot(state, name) {
@@ -47,6 +52,11 @@ export function setupShot(state, name) {
     // weapon range, and the forecast pricing her flank shot at the
     // Shaken brute Bram has pinned on the torch-lit bridge.
     midBattle(state);
+    // Bram's slash still hangs over Hogg; surge foam bursts in the ford.
+    addEffect(state, 'slash', 7, 3, { color: '#ffd166', life: 0.85, radius: 1.45, t: 0.3 });
+    addEffect(state, 'splash', 6, 4, { color: '#8cdcff', life: 1.0, radius: 1.3, t: 0.35 });
+    addFloater(state, 7, 3, 'CRIT -12', '#ffd166', true);
+    state.floaters.forEach((f) => { f.t = 0.18; f.dy = -34; });
     hints.selectedId = 'p-archer';
     hints.cursor = { x: 7, y: 3 };
     hints.forecast = { attackerId: 'p-archer', defenderId: 'e-brute' };
@@ -57,7 +67,9 @@ export function setupShot(state, name) {
     // and the log explains the miss in the thornwood.
     midBattle(state);
     state.phase = 'enemy';
-    state.banner = { text: 'ENEMY TURN', sub: 'The toll-bandits answer.', t: 1.4 };
+    state.chain = { side: 'enemy', count: 2 }; // bandits chaining back
+    state.banner = { text: 'ENEMY TURN', sub: 'The toll-bandits answer — chain x2 and rising!', t: 1.4 };
+    addEffect(state, 'slash', 6, 3, { color: '#ff9a7a', life: 0.85, radius: 1.3, t: 0.32 });
     place(state, 'p-knight', 6, 3, 17, 88);
     place(state, 'p-lancer', 5, 6, 12, 44);
     place(state, 'e-wolf', 6, 6, 11, 28);
@@ -92,6 +104,9 @@ export function setupShot(state, name) {
     // toll line, and bloodied Vess has enraged behind her fort.
     midBattle(state);
     state.turn = 5;
+    state.surge.active = false; // surge returns next turn — header warns
+    state.chain = { side: 'player', count: 4 };
+    state.stats.bestChain = 4;
     spawnReinforcements(state);
     state.banner = null;
     state.braziers[1].lit = true;
@@ -117,10 +132,10 @@ export function setupShot(state, name) {
     state.floaters.forEach((f) => { f.t = 0.2; });
     state.stats = {
       kills: 2, losses: 0, damageDealt: 96, damageTaken: 41, heals: 16,
-      braziersLit: 2, routs: 1,
+      braziersLit: 2, routs: 1, bestChain: 4, surges: 1,
     };
     state.log = [];
-    say(state, 'Both Dawn Braziers burn: Dawnlight! Every Thornwarden +1 ATK.');
+    say(state, 'Both Dawn Braziers burn: Dawnlight! Chain x4 — every hit lands harder.');
     say(state, 'Vess enrages! Solace unleashes Ember Nova on the flanked line…');
     hints.selectedId = 'p-mage';
     hints.cursor = { x: 8, y: 4 };
@@ -140,9 +155,11 @@ export function setupShot(state, name) {
     place(state, 'p-cleric', 6, 3, 21, 88);
     place(state, 'p-lancer', 9, 4, 18, 93);
     addEffect(state, 'flare', 9, 2, { color: '#ffd166', life: 1.4, radius: 1.6, t: 0.4 });
+    state.surge.active = false;
+    state.chain = { side: null, count: 0 };
     state.stats = {
       kills: 8, losses: 0, damageDealt: 226, damageTaken: 73, heals: 28,
-      braziersLit: 2, routs: 1,
+      braziersLit: 2, routs: 1, bestChain: 5, surges: 2,
     };
     state.phase = 'won';
     state.log = [];

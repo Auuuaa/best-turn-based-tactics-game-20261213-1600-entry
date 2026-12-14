@@ -21,8 +21,8 @@ function hash(x, y, n) {
 }
 
 const MEADOW_TONES = [
-  ['#8db45e', '#779e4a'], ['#84ab55', '#6d9447'], ['#95ba66', '#7fa653'],
-  ['#7fa653', '#69903f'], ['#8aa858', '#739a4c'],
+  ['#93bc62', '#6f9a44'], ['#86b256', '#648c3e'], ['#9ec46e', '#779e4a'],
+  ['#7fae52', '#5d8638'], ['#8fb25c', '#6a9442'], ['#a8c878', '#7fa653'],
 ];
 
 function meadow(ctx, px, py, x, y, tone) {
@@ -33,9 +33,9 @@ function meadow(ctx, px, py, x, y, tone) {
   ctx.fillStyle = grad;
   ctx.fillRect(px, py, TILE, TILE);
   // Mottled patches of darker and sunlit grass.
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     ctx.fillStyle = i % 2
-      ? 'rgba(52,86,34,0.20)' : 'rgba(196,220,130,0.16)';
+      ? 'rgba(44,78,28,0.30)' : 'rgba(212,232,140,0.24)';
     ctx.beginPath();
     ctx.ellipse(px + 8 + hash(x, y, 50 + i) * 44, py + 8 + hash(x, y, 54 + i) * 44,
       9 + hash(x, y, 58 + i) * 13, 5 + hash(x, y, 62 + i) * 7, hash(x, y, 66 + i) * 3, 0, 7);
@@ -56,7 +56,7 @@ function meadow(ctx, px, py, x, y, tone) {
     }
   }
   // Grass tufts, two strokes each, sunlit tips.
-  for (let i = 0; i < 11; i++) {
+  for (let i = 0; i < 16; i++) {
     const gx = px + 4 + hash(x, y, i) * (TILE - 8);
     const gy = py + 9 + hash(x, y, i + 20) * (TILE - 13);
     const lean = (hash(x, y, i + 40) - 0.5) * 6;
@@ -325,9 +325,14 @@ function reeds(ctx, px, py, x, y, side) {
   ctx.lineCap = 'butt';
 }
 
-function river(ctx, px, py, x, y, time, shallow) {
+function river(ctx, px, py, x, y, time, shallow, surge) {
   const g = ctx.createLinearGradient(px, py, px + TILE, py);
-  if (shallow) {
+  if (shallow && surge) {
+    // Surge: the ford deepens to angry whitewater.
+    g.addColorStop(0, '#2e74a6');
+    g.addColorStop(0.5, '#4a9ec8');
+    g.addColorStop(1, '#256a96');
+  } else if (shallow) {
     g.addColorStop(0, '#6faec4');
     g.addColorStop(0.5, '#93c8d8');
     g.addColorStop(1, '#6faec4');
@@ -397,13 +402,35 @@ function river(ctx, px, py, x, y, time, shallow) {
       ctx.fillStyle = 'rgba(120,160,90,0.5)';
       ctx.beginPath(); ctx.ellipse(px + ox - 3, py + oy - 2, r * 0.45, r * 0.24, 0.2, 0, 7); ctx.fill();
     }
-    ctx.font = 'bold 10px Georgia, serif';
+    if (surge) {
+      // Whitecap chevrons racing downstream + foam bursting on stones.
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ctx.lineWidth = 3.4;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 4; i++) {
+        const wy = py + 8 + ((i * 17 + time * 46) % 48);
+        ctx.beginPath();
+        ctx.moveTo(px + 10, wy);
+        ctx.lineTo(px + TILE / 2, wy + 9);
+        ctx.lineTo(px + TILE - 10, wy);
+        ctx.stroke();
+      }
+      ctx.lineCap = 'butt';
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      for (let i = 0; i < 10; i++) {
+        const fx = px + 6 + hash(x, y, 300 + i) * 48;
+        const fy = py + ((hash(x, y, 320 + i) * 60 + time * 52) % 60);
+        ctx.beginPath(); ctx.arc(fx, fy, 2.6, 0, 7); ctx.fill();
+      }
+    }
+    ctx.font = 'bold ' + (surge ? 13 : 10) + 'px Georgia, serif';
     ctx.textAlign = 'center';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(20,50,70,0.8)';
-    ctx.strokeText('FORD', px + TILE / 2, py + TILE - 4);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText('FORD', px + TILE / 2, py + TILE - 4);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = surge ? 'rgba(120,30,10,0.9)' : 'rgba(20,50,70,0.8)';
+    const fordLabel = surge ? '⚠ SURGE!' : 'FORD';
+    ctx.strokeText(fordLabel, px + TILE / 2, py + TILE - 4);
+    ctx.fillStyle = surge ? '#ffd166' : '#ffffff';
+    ctx.fillText(fordLabel, px + TILE / 2, py + TILE - 4);
   }
 }
 
@@ -729,7 +756,7 @@ export function drawBoard(ctx, state, ui) {
       if (ch === 'F') forest(ctx, px, py, x, y);
       else if (ch === 'H') hill(ctx, px, py, x, y);
       else if (ch === 'W') river(ctx, px, py, x, y, state.time, false);
-      else if (ch === 'S') river(ctx, px, py, x, y, state.time, true);
+      else if (ch === 'S') river(ctx, px, py, x, y, state.time, true, state.surge && state.surge.active);
       else if (ch === 'B') bridge(ctx, px, py, x, y, state.time);
       else if (ch === 'R') road(ctx, px, py, x, y);
       else if (ch === 'T') fort(ctx, px, py, x, y, state.time);
@@ -816,10 +843,10 @@ function drawOverlays(ctx, state, ui) {
     for (const tile of ui.moveTiles.values()) {
       const px = BOARD_X + tile.x * TILE;
       const py = BOARD_Y + tile.y * TILE;
-      ctx.fillStyle = tile.cost === 0 ? 'rgba(255,225,130,0.3)' : 'rgba(52,132,255,0.29)';
+      ctx.fillStyle = tile.cost === 0 ? 'rgba(255,225,130,0.38)' : 'rgba(24,132,255,0.52)';
       ctx.beginPath(); ctx.roundRect(px + 2.5, py + 2.5, TILE - 5, TILE - 5, 7); ctx.fill();
-      ctx.strokeStyle = 'rgba(170,212,255,0.9)';
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = 'rgba(210,235,255,0.98)';
+      ctx.lineWidth = 2.6;
       ctx.beginPath(); ctx.roundRect(px + 3.5, py + 3.5, TILE - 7, TILE - 7, 6); ctx.stroke();
       if (tile.cost > 0) {
         ctx.fillStyle = 'rgba(16,36,66,0.72)';
@@ -836,10 +863,10 @@ function drawOverlays(ctx, state, ui) {
     for (const tile of ui.attackTiles) {
       const px = BOARD_X + tile.x * TILE;
       const py = BOARD_Y + tile.y * TILE;
-      ctx.fillStyle = 'rgba(255,58,44,' + ((ui.attackAlpha || 0.3) + pulse) + ')';
+      ctx.fillStyle = 'rgba(255,48,36,' + ((ui.attackAlpha || 0.38) + pulse) + ')';
       ctx.beginPath(); ctx.roundRect(px + 2.5, py + 2.5, TILE - 5, TILE - 5, 7); ctx.fill();
-      ctx.strokeStyle = 'rgba(255,150,130,0.95)';
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = 'rgba(255,190,170,0.98)';
+      ctx.lineWidth = 2.6;
       ctx.beginPath(); ctx.roundRect(px + 3.5, py + 3.5, TILE - 7, TILE - 7, 6); ctx.stroke();
       // Corner ticks so attack ground never reads as move ground.
       ctx.strokeStyle = 'rgba(255,220,200,0.9)';

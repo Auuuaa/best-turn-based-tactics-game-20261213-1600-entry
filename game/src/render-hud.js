@@ -3,11 +3,14 @@
 // the title / help / victory overlays. Buttons register themselves in
 // ui.buttons each frame; main.js reads the clicks back out.
 
-import { BOARD_X, BOARD_Y, COLS, DIFFICULTIES, TILE, VIEW_H, VIEW_W } from './config.js';
+import { BOARD_X, BOARD_Y, COLS, DIFFICULTIES, ROWS, TILE, VIEW_H, VIEW_W } from './config.js';
 import { previewAttack } from './combat.js';
 import { terrainAt } from './pathfinding.js';
 import { drawUnitFigure } from './render-units.js';
-import { battleRating, living, moraleStatus, sideMorale, turnOrder } from './state.js';
+import {
+  battleRating, chainBonus, living, moraleStatus, sideMorale, surgeActive,
+  surgeIn, turnOrder,
+} from './state.js';
 
 const PANEL_X = 756;
 const PANEL_W = VIEW_W - PANEL_X - 20;
@@ -102,11 +105,99 @@ export function drawHeader(ctx, state, ui) {
     '  ·  Morale ' + sideMorale(state, 'player') + ' vs ' + sideMorale(state, 'enemy') +
     '  ·  ◆ ' + state.stats.braziersLit + '/2 braziers' +
     '  ·  ' + DIFFICULTIES[state.difficulty].label, 560, 52);
+  // Ford surge forecast chip: the river's mood, always readable.
+  if (state.phase === 'player' || state.phase === 'enemy') {
+    const surging = surgeActive(state);
+    const label = surging ? '≈ FORD SURGING!' : '≈ Ford surges in ' + surgeIn(state) + ' turn' + (surgeIn(state) === 1 ? '' : 's');
+    ctx.font = 'bold 13px Georgia, serif';
+    const w = ctx.measureText(label).width + 22;
+    const cx = BOARD_X + COLS * TILE - w / 2 - 8;
+    ctx.fillStyle = surging ? 'rgba(150,44,18,0.92)' : 'rgba(24,64,92,0.88)';
+    ctx.beginPath(); ctx.roundRect(cx - w / 2, BOARD_Y + 8, w, 24, 12); ctx.fill();
+    ctx.strokeStyle = surging ? '#ffb347' : '#6fc8e8';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.roundRect(cx - w / 2, BOARD_Y + 8, w, 24, 12); ctx.stroke();
+    ctx.fillStyle = surging ? '#ffe9a8' : '#c8ecff';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, cx, BOARD_Y + 24.5);
+  }
 
   drawButton(ctx, ui, 'threat', 852, 12, 118, 36, ui.threatOn ? 'Threat: ON' : 'Threat (T)', { fontSize: 14 });
   drawButton(ctx, ui, 'help', 980, 12, 92, 36, 'Help (H)', { fontSize: 14 });
   drawButton(ctx, ui, 'sound', 1082, 12, 92, 36, ui.muted ? 'Sound: OFF' : 'Sound (M)', { fontSize: 14 });
   drawButton(ctx, ui, 'restart', 1184, 12, 82, 36, 'Restart', { fontSize: 14 });
+}
+
+// Boss bar: Captain Vess's health writ large over the board, flaring
+// when she enrages. The objective you can never lose sight of.
+export function drawBossBar(ctx, state) {
+  if (state.phase !== 'player' && state.phase !== 'enemy') return;
+  const boss = state.units.find((u) => u.boss && !u.dead);
+  if (!boss) return;
+  const w = 372;
+  const x = BOARD_X + 168;
+  const y = BOARD_Y + 8;
+  ctx.save();
+  ctx.shadowColor = boss.enraged ? 'rgba(255,90,40,0.8)' : 'rgba(0,0,0,0.6)';
+  ctx.shadowBlur = boss.enraged ? 18 : 10;
+  ctx.fillStyle = 'rgba(24,12,8,0.88)';
+  ctx.beginPath(); ctx.roundRect(x, y, w, 40, 9); ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = boss.enraged ? '#ff7a3a' : '#c9a45c';
+  ctx.lineWidth = boss.enraged ? 2.6 : 1.8;
+  ctx.beginPath(); ctx.roundRect(x, y, w, 40, 9); ctx.stroke();
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffd9c9';
+  ctx.font = 'bold 14px Georgia, serif';
+  ctx.fillText('★ CAPTAIN VESS' + (boss.enraged ? '  🔥 ENRAGED' : ''), x + 14, y + 17);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(boss.hp + ' / ' + boss.maxHp, x + w - 14, y + 17);
+  const frac = Math.max(0, boss.hp / boss.maxHp);
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
+  ctx.fillRect(x + 14, y + 23, w - 28, 10);
+  const g = ctx.createLinearGradient(x, y, x + w, y);
+  g.addColorStop(0, boss.enraged ? '#ff5a2a' : '#d83a2a');
+  g.addColorStop(1, boss.enraged ? '#ffb347' : '#e8734a');
+  ctx.fillStyle = g;
+  ctx.fillRect(x + 14, y + 23, (w - 28) * frac, 10);
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  ctx.fillRect(x + 14, y + 23, (w - 28) * frac, 3);
+  // Half-health enrage marker.
+  ctx.fillStyle = '#ffd166';
+  ctx.fillRect(x + 14 + (w - 28) / 2 - 1, y + 21, 2, 14);
+}
+
+// Chain pill: momentum made visible — count, pips, next-hit bonus.
+export function drawChainPill(ctx, state) {
+  if (state.phase !== 'player' && state.phase !== 'enemy') return;
+  const chain = state.chain;
+  if (!chain || chain.count < 1) return;
+  const bonus = chainBonus(state, chain.side);
+  const label = '⚔ CHAIN x' + chain.count + (bonus > 0 ? '  ·  next hit +' + bonus + ' dmg' : '');
+  ctx.font = 'bold 16px Georgia, serif';
+  const w = ctx.measureText(label).width + 34;
+  const x = BOARD_X + COLS * TILE - w - 10;
+  const y = BOARD_Y + ROWS * TILE - 56;
+  ctx.save();
+  ctx.shadowColor = chain.side === 'player' ? 'rgba(255,190,60,0.75)' : 'rgba(255,80,50,0.75)';
+  ctx.shadowBlur = 16;
+  ctx.fillStyle = chain.side === 'player' ? 'rgba(66,44,8,0.92)' : 'rgba(66,18,8,0.92)';
+  ctx.beginPath(); ctx.roundRect(x, y, w, 34, 17); ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = chain.side === 'player' ? '#ffd166' : '#ff7a52';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath(); ctx.roundRect(x, y, w, 34, 17); ctx.stroke();
+  ctx.fillStyle = chain.side === 'player' ? '#ffe9a8' : '#ffd9c9';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, x + w / 2, y + 22.5);
+  // Pips under the pill, one per landed hit (cap display at 8).
+  for (let i = 0; i < Math.min(8, chain.count); i++) {
+    ctx.fillStyle = chain.side === 'player' ? '#ffd166' : '#ff7a52';
+    ctx.beginPath();
+    ctx.arc(x + 18 + i * 16, y + 44, 5, 0, 7);
+    ctx.fill();
+  }
 }
 
 function statChip(ctx, x, y, label, value, color) {
@@ -172,9 +263,9 @@ export function drawSidePanel(ctx, state, ui) {
       '♣ Thornwood +2 DEF, +20 evade',
       '▲ Hill: shooters +1 range & ATK',
       '♜ Fort +3 DEF, heals 4 HP',
-      '≈ Ford: exposed, -10 evade',
+      '≈ Ford surges every 3rd turn!',
       '◆ Brazier: light both = +1 ATK',
-      '⚑ Morale: flank, rout the shaken',
+      '⚔ Chain hits: +dmg, miss breaks',
     ];
     legend.forEach((line, i) => {
       ctx.fillText(line, x + 14 + (i % 2) * 232, y + 40 + Math.floor(i / 2) * 18);
@@ -299,12 +390,13 @@ function drawForecast(ctx, state, ui, x, y) {
   ctx.fillStyle = '#ffd9c9';
   ctx.font = 'bold 16px Georgia, serif';
   ctx.fillText('⚔ FORECAST — ' + attacker.name + ' → ' + defender.name, x + 14, y + 26);
-  ctx.font = 'bold 21px Georgia, serif';
-  ctx.fillStyle = '#ffe9a8';
-  ctx.fillText(p.damage + ' dmg', x + 14, y + 56);
+  ctx.font = 'bold 30px Georgia, serif';
+  ctx.fillStyle = p.lethal ? '#ff9a7a' : '#ffe9a8';
+  ctx.fillText(p.damage + ' dmg', x + 14, y + 60);
   ctx.fillStyle = '#f5ecd2';
-  ctx.font = '16px Georgia, serif';
-  ctx.fillText(p.hit + '% hit · ' + p.crit + '% crit' + (p.lethal ? ' · LETHAL!' : ''), x + 118, y + 56);
+  ctx.font = 'bold 15.5px Georgia, serif';
+  ctx.fillText(p.hit + '% hit · ' + p.crit + '% crit' + (p.lethal ? ' · LETHAL!' : '') +
+    (p.chain > 0 ? ' · CHAIN +' + p.chain : ''), x + 136, y + 58, PANEL_W - 176);
   ctx.fillStyle = '#e8dcc0';
   let whySize = 14;
   ctx.font = whySize + 'px Georgia, serif';
@@ -447,9 +539,10 @@ export function drawTitle(ctx, state, ui) {
     'Captain Vess and her toll-bandits hold the only bridge for twenty miles.',
     'Lead five Thornwardens — knight, archer, mage, cleric, lancer — across the river.',
     'Woods and hills are armour. The ford is a trap. Every blow is forecast before it lands.',
-    'Light the Dawn Braziers, flank the shaken, rout the broken — but beware Vess enraged.',
+    'Chain your hits for bonus damage, light the Dawn Braziers, rout the broken —',
+    'and mind the ford: every 3rd turn it surges. Beware Vess enraged.',
   ];
-  intro.forEach((line, i) => ctx.fillText(line, VIEW_W / 2, 248 + i * 25));
+  intro.forEach((line, i) => ctx.fillText(line, VIEW_W / 2, 242 + i * 23));
 
   ctx.fillStyle = '#f2d98c';
   ctx.font = 'bold 17px Georgia, serif';
@@ -487,16 +580,18 @@ export function drawHelp(ctx, state, ui) {
     ['Morale & rout', 'Kills, crits and mends move nerve. Inspired (85+) +1 ATK/+5 hit; Shaken (35-) -1/-10; a bandit at 15- Routs and flees east. Flanking a foe with allies beside him adds damage and hit.'],
     ['Dawn Braziers ◆', 'Stand on a brazier to light it: party +morale and mended, bandits flinch. Both lit = Dawnlight, +1 ATK for every Thornwarden and a better rating.'],
     ['Vess enrages', 'At half health Captain Vess snaps: +2 ATK, +1 move, no more holding her fort. Thin the bandits and she also calls three more from the toll road.'],
+    ['Chain attacks ⚔', 'Consecutive landed hits by your side in one turn build a chain: 2nd hit +1 damage, 3rd +2, up to +4. A miss breaks it; counterattacks never build it. The bandits chain too — break their nerve first.'],
+    ['Ford surge ≈', 'Every 3rd turn the river rises for the whole round: the ford costs 4 to enter, waders are at -25 evade, and anyone caught standing in it takes 3 damage. The header warns you a turn ahead.'],
     ['Keys', 'Arrows/WASD cursor · Enter select/confirm · Esc cancel · Space wait · E end turn · M sound · R restart.'],
   ];
-  let y = 148;
+  let y = 144;
   for (const [title, body] of rows) {
     ctx.fillStyle = '#ffe9a8';
-    ctx.font = 'bold 15px Georgia, serif';
+    ctx.font = 'bold 13.5px Georgia, serif';
     ctx.fillText(title, 340, y);
     ctx.fillStyle = '#e8dcc0';
-    ctx.font = '13.5px Georgia, serif';
-    y = wrapText(ctx, body, 340, y + 18, 600, 16, 3) + 7;
+    ctx.font = '12.5px Georgia, serif';
+    y = wrapText(ctx, body, 340, y + 15, 600, 14.5, 2) + 4;
   }
   drawButton(ctx, ui, 'close-help', VIEW_W / 2 - 110, 592, 220, 44, 'Back to battle', { primary: true, fontSize: 17 });
 }
@@ -531,10 +626,12 @@ export function drawEndScreen(ctx, state, ui) {
     ['Healing done', String(s.heals) + ' HP'],
     ['Dawn Braziers lit', s.braziersLit + ' / 2' + (s.braziersLit >= 2 ? '  (Dawnlight!)' : '')],
     ['Bandits routed', String(s.routs)],
+    ['Best chain', 'x' + (s.bestChain || 0)],
+    ['Ford surges weathered', String(s.surges || 0)],
     ['Difficulty', DIFFICULTIES[state.difficulty].label],
   ];
-  let y = won ? 340 : 272;
-  ctx.font = '15.5px Georgia, serif';
+  let y = won ? 334 : 266;
+  ctx.font = '15px Georgia, serif';
   for (const [label, value] of rows) {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#a99a78';
@@ -542,7 +639,7 @@ export function drawEndScreen(ctx, state, ui) {
     ctx.textAlign = 'right';
     ctx.fillStyle = '#f5ecd2';
     ctx.fillText(value, 810, y);
-    y += 24;
+    y += 20;
   }
   drawButton(ctx, ui, 'play-again', VIEW_W / 2 - 150, 528, 300, 52, '↻  Fight again', { primary: true, fontSize: 20 });
 }

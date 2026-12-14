@@ -30,7 +30,7 @@ export const TERRAIN = {
   H: { name: 'Hill', cost: 2, def: 1, evade: 10, pass: true, note: '+1 DEF, +10 evade. Archers & mages: +1 range, +1 ATK.' },
   W: { name: 'River', cost: 99, def: 0, evade: 0, pass: false, note: 'Too deep to cross. Use the bridge or the ford.' },
   B: { name: 'Stone Bridge', cost: 1, def: 0, evade: 0, pass: true, note: 'The fast crossing — and a killing ground.' },
-  S: { name: 'Shallow Ford', cost: 2, def: 0, evade: -10, pass: true, note: 'Wading: slow, and -10 evade in the open water.' },
+  S: { name: 'Shallow Ford', cost: 2, def: 0, evade: -10, pass: true, note: 'Wading: slow, -10 evade. On surge turns (every 3rd) cost 4, -25 evade, and the current bites.' },
   R: { name: 'Old Road', cost: 1, def: 0, evade: 0, pass: true, note: 'Firm footing, no cover.' },
   T: { name: 'Ruined Fort', cost: 1, def: 3, evade: 15, pass: true, note: '+3 DEF, +15 evade, heals 4 HP each dawn.' },
   M: { name: 'Crags', cost: 99, def: 0, evade: 0, pass: false, note: 'Sheer rock. Nobody crosses here.' },
@@ -146,6 +146,17 @@ export const BRAZIERS = [
 // Morale runs 0–100 and bends every blow: Inspired (85+) hits harder and
 // truer, Shaken (35 or less) falters, and a bandit at 15 or less Routs —
 // he breaks and runs east instead of fighting. Heroes never rout.
+// Chain attacks: consecutive landed hits by one side in a single turn
+// build a chain — the 2nd hit +1 damage, 3rd +2, up to +4. A miss
+// breaks the chain. Counterattacks never build it. Momentum is a weapon.
+export const CHAIN = { maxBonus: 4 };
+
+// Ford surge: every 3rd turn the river rises for the whole round. The
+// ford costs 4 to enter, anyone wading is at -25 evade, and units
+// caught standing in it when the surge hits take 3 damage and lose
+// nerve. The header warns you the turn before — cross early or wait.
+export const SURGE = { every: 3, fordCost: 4, fordEvade: -25, biteDamage: 3, biteMorale: -6 };
+
 export const MORALE = {
   startHero: 75,
   startFoe: 70,

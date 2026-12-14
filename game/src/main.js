@@ -12,14 +12,16 @@ import {
 } from './pathfinding.js';
 import { drawBoard } from './render-board.js';
 import {
-  drawBanner, drawBottomBar, drawEndScreen, drawHeader, drawHelp, drawSidePanel, drawTitle,
+  drawBanner, drawBossBar, drawBottomBar, drawChainPill, drawEndScreen,
+  drawHeader, drawHelp, drawSidePanel, drawTitle,
 } from './render-hud.js';
 import { drawUnits } from './render-units.js';
 import { setupShot } from './shots.js';
 import { isMuted, setMuted, sfx, startAmbience } from './audio.js';
 import {
   addEffect, byId, checkBattleEnd, checkBraziers, createBattle, living,
-  moraleStatus, say, spawnReinforcements, unitAt,
+  moraleStatus, resetChain, say, spawnReinforcements, surgeActive, unitAt,
+  updateSurge,
 } from './state.js';
 
 const canvas = document.getElementById('game');
@@ -61,7 +63,7 @@ function refreshOverlays() {
       ui.attackTiles = attackTilesFrom(sel, sel.x, sel.y);
       // Before moving, the weapon diamond is a faint promise; once the
       // unit has moved (or is aiming an ability) it burns full red.
-      ui.attackAlpha = sel.moved || ui.abilityMode ? 0.3 : 0.1;
+      ui.attackAlpha = sel.moved || ui.abilityMode ? 0.42 : 0.22;
     }
     if (ui.moveTiles && ui.cursor) {
       const tile = ui.moveTiles.get(key(ui.cursor.x, ui.cursor.y));
@@ -187,7 +189,7 @@ async function performAttack(attacker, defender, opts) {
     inWeaponRange(defender, defender.x, defender.y, attacker.x, attacker.y)) {
     say(state, defender.name + ' counterattacks!');
     await animateStrike(defender, attacker);
-    const counter = strike(state, defender, attacker);
+    const counter = strike(state, defender, attacker, { chain: false });
     if (counter.hit) sfx.hurt(); else sfx.miss();
     if (counter.killed) sfx.death();
     await wait(420);
@@ -251,6 +253,7 @@ async function runEnemyPhase() {
   if (state.phase !== 'player') return;
   ui.selected = null;
   ui.abilityMode = false;
+  resetChain(state); // the Thornwardens' momentum ends with their turn
   state.phase = 'enemy';
   state.banner = { text: 'ENEMY TURN', sub: 'The toll-bandits answer.', t: 1.5 };
   sfx.horn();
@@ -289,8 +292,15 @@ async function runEnemyPhase() {
 function startPlayerTurn() {
   state.turn += 1;
   state.phase = 'player';
+  resetChain(state); // bandit momentum dies at dawn
   state.banner = { text: 'YOUR TURN', sub: 'Turn ' + state.turn + ' — hold the ford.', t: 1.5 };
   sfx.turn();
+  // Every 3rd turn the ford surges for the whole round (banner, bite,
+  // deeper water). Warn the turn before so crossing is a real decision.
+  if (updateSurge(state)) sfx.horn();
+  else if ((state.turn + 1) % 3 === 0) {
+    say(state, 'The river is rising — the ford will SURGE next turn. Cross now or stay clear!');
+  }
   for (const unit of state.units) {
     unit.acted = false;
     unit.moved = false;
@@ -564,6 +574,8 @@ function frame(now) {
   drawBoard(ctx, state, ui);
   drawUnits(ctx, state, ui);
   drawHeader(ctx, state, ui);
+  drawBossBar(ctx, state);
+  drawChainPill(ctx, state);
   drawSidePanel(ctx, state, ui);
   drawBottomBar(ctx, state, ui);
   drawBanner(ctx, state);
@@ -655,6 +667,38 @@ async function autotest() {
   mageUnit.hit = 100;
   await performAttack(mageUnit, vess, { noCounter: true });
   check('vess-enrage', vess.enraged === true && vess.atk === vessAtk + 2);
+  // Chain: landed hits stack bonus damage, a miss breaks it.
+  resetChain(state);
+  const chainTarget = byId(state, 'e-spear');
+  chainTarget.hp = chainTarget.maxHp;
+  mageUnit.hit = 100;
+  mageUnit.x = chainTarget.x - 1; mageUnit.y = chainTarget.y;
+  mageUnit.px = mageUnit.x; mageUnit.py = mageUnit.y;
+  const dmgNoChain = previewAttack(state, mageUnit, chainTarget).damage;
+  await performAttack(mageUnit, chainTarget, { noCounter: true });
+  const dmgChained = previewAttack(state, mageUnit, chainTarget).damage;
+  check('chain-builds', state.chain.count >= 1 && dmgChained === dmgNoChain + 1 &&
+    previewAttack(state, mageUnit, chainTarget).why.includes('CHAIN'));
+  const realRng = state.rng;
+  const realHit = mageUnit.hit;
+  mageUnit.hit = 10;
+  state.rng = () => 0.999; // force the miss that snaps the chain
+  await performAttack(mageUnit, chainTarget, { noCounter: true });
+  state.rng = realRng;
+  mageUnit.hit = realHit;
+  check('chain-breaks-on-miss', state.chain.count === 0);
+  // Ford surge: turn 3 raises the river, ford costs 4, waders bitten.
+  const fordUnit = byId(state, 'p-lancer');
+  fordUnit.x = 6; fordUnit.y = 4; fordUnit.px = 6; fordUnit.py = 4; // the S tile
+  fordUnit.hp = 20;
+  state.turn = 3;
+  const surged = updateSurge(state);
+  const fordReach = reachableTiles(state, knight);
+  check('ford-surge', surged === true && surgeActive(state) && fordUnit.hp === 17);
+  state.turn = 4;
+  updateSurge(state);
+  check('surge-recedes', surgeActive(state) === false);
+  check('ford-reach-computed', fordReach.size > 0);
   // End turn: the AI must move and the round must advance.
   const turnBefore = state.turn;
   await buttonClick('endturn');

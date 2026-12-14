@@ -3,7 +3,8 @@
 // and the AI read lives here.
 
 import {
-  BRAZIERS, CLASSES, DIFFICULTIES, MORALE, OBJECTIVE, REINFORCEMENTS, ROSTER,
+  BRAZIERS, CHAIN, CLASSES, DIFFICULTIES, MAP_ROWS, MORALE, OBJECTIVE,
+  REINFORCEMENTS, ROSTER, SURGE,
 } from './config.js';
 
 // Small deterministic PRNG so a seed always fights the same battle.
@@ -108,7 +109,14 @@ export function createBattle(seed, difficulty) {
     effects: [], // ability bursts, rings, sparkles
     banner: null, // { text, sub, t }
     shake: 0,
-    stats: { kills: 0, losses: 0, damageDealt: 0, damageTaken: 0, heals: 0, braziersLit: 0, routs: 0 },
+    // Chain: consecutive landed hits by one side this turn.
+    chain: { side: null, count: 0 },
+    // Ford surge: active for the whole round every SURGE.every turns.
+    surge: { active: false, warned: false },
+    stats: {
+      kills: 0, losses: 0, damageDealt: 0, damageTaken: 0, heals: 0,
+      braziersLit: 0, routs: 0, bestChain: 0, surges: 0,
+    },
     objective: OBJECTIVE,
     time: 0,
     frozen: false,
@@ -116,7 +124,65 @@ export function createBattle(seed, difficulty) {
   say(state, 'Dawn at the Sunken Ford. Captain Vess holds the bridge.');
   say(state, 'Select a Thornwarden — blue tiles are moves, red are attacks.');
   say(state, 'Light both Dawn Braziers (◆) to steady the party and gain +1 ATK.');
+  say(state, 'Chain your hits: every landed blow in a row adds damage. Mind the ford — it surges every 3rd turn.');
   return state;
+}
+
+// --- Chain attacks -----------------------------------------------------
+// Bonus the NEXT landed hit by this side would carry (0 for the first).
+export function chainBonus(state, side) {
+  if (!state.chain || state.chain.side !== side) return 0;
+  return Math.min(CHAIN.maxBonus, state.chain.count);
+}
+
+export function resetChain(state) {
+  state.chain = { side: null, count: 0 };
+}
+
+// --- Ford surge ---------------------------------------------------------
+export function surgeActive(state) {
+  return !!(state.surge && state.surge.active);
+}
+
+// Turns until the next surge round starts (0 = surging now).
+export function surgeIn(state) {
+  if (surgeActive(state)) return 0;
+  const rem = state.turn % SURGE.every;
+  return rem === 0 ? SURGE.every : SURGE.every - rem;
+}
+
+function onFord(unit) {
+  return MAP_ROWS[unit.y] && MAP_ROWS[unit.y][unit.x] === 'S';
+}
+
+// Called when a new player turn begins: raise (or drop) the river.
+// On a surge turn the ford deepens for the whole round and anyone
+// caught wading is battered by the current. Returns true if it surged.
+export function updateSurge(state) {
+  const shouldSurge = state.turn % SURGE.every === 0;
+  if (shouldSurge && !state.surge.active) {
+    state.surge.active = true;
+    state.stats.surges += 1;
+    state.banner = {
+      text: 'FORD SURGE!', sub: 'The river rises — the ford costs 4, waders are exposed (-25 evade)!', t: 2.2,
+    };
+    say(state, 'FORD SURGE! The current rises: ford cost 4, -25 evade in the water.');
+    for (const unit of living(state)) {
+      if (!onFord(unit)) continue;
+      unit.hp = Math.max(1, unit.hp - SURGE.biteDamage);
+      unit.flash = 0.35;
+      state.floaters.push({
+        x: unit.x, y: unit.y, text: 'SURGE -' + SURGE.biteDamage,
+        color: '#8cdcff', big: true, t: 0, life: 1.5,
+      });
+      addEffect(state, 'splash', unit.x, unit.y, { color: '#8cdcff', life: 1.0, radius: 1.3 });
+      say(state, 'The surge batters ' + unit.name + ' in the ford (-' + SURGE.biteDamage + ' HP)!');
+      shiftMorale(state, unit, SURGE.biteMorale, 'the rising ford');
+    }
+    return true;
+  }
+  if (!shouldSurge) state.surge.active = false;
+  return false;
 }
 
 export function say(state, text) {
